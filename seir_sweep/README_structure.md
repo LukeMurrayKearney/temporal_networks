@@ -274,7 +274,8 @@ figures need logs, which the dense runs lack, so `r0_targets.py` makes 100
 runs with logs at each variant's fitted beta:
 
 ```bash
-# on the cluster, once the generation counts are complete
+# on the cluster, once the generation counts are complete, in the sweep's env
+module purge; module restore p1; source ~/p1/bin/activate
 python r0_targets.py                  # fit; write r0_targets.json; print the plan
 DRY_RUN=1 bash submit_r0_targets.sh   # 16 sbatch lines, ~120 CPU-h in all
 bash submit_r0_targets.sh
@@ -418,8 +419,8 @@ spread onwards, and how infection first enters them.
 Three principles hold throughout:
 
 - **Every axis is measured $R_0$, never the nominal target.** A static and a
-  temporal network at the same beta are *not* at the same $R_0$: the
-  no-household arms need several times the beta of the household arms.
+  temporal network at the same beta are *not* at the same $R_0$, so each
+  variant has its own beta for any given $R_0$.
   "$R_0 = 2$" is the beta at which each variant's beta -> $R_0$ curve, fitted to
   its measured $R_0$, reaches 2 (see "How R0 is measured"); scalars are
   interpolated to that beta and figures that need whole runs use the nearest

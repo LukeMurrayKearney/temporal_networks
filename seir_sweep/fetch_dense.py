@@ -182,8 +182,12 @@ def resubmit_lines(incomplete: list[tuple]) -> list[str]:
 
 def fetch_and_collect(rsync_extra: list[str]) -> None:
     env = dict(os.environ, REMOTE=REMOTE, RPATH=RPATH)
-    print("\n== copying from the cluster: ./fetch_results.sh series")
-    r = subprocess.run(["bash", str(HERE / "fetch_results.sh"), "series", *rsync_extra],
+    # The generation backfill writes side files only. Copy just those: the
+    # "series" pass also re-pulls the cluster's summary tables, which the dense
+    # and R0-target jobs (--no-collect) never rebuilt, over the ones collected here.
+    what = "gen" if GEN else "series"
+    print(f"\n== copying from the cluster: ./fetch_results.sh {what}")
+    r = subprocess.run(["bash", str(HERE / "fetch_results.sh"), what, *rsync_extra],
                        cwd=HERE, env=env)
     if r.returncode != 0:
         sys.exit("fetch_results.sh reported failed transfers; nothing rebuilt. "

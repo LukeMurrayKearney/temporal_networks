@@ -231,20 +231,136 @@ class BetaR0Fit:
         return float(brentq(f, lo, hi, xtol=1e-12, rtol=1e-10))
 
 
-def fit_beta_r0(beta, r0) -> BetaR0Fit | None:
+def fit_beta_r0(beta, r0, through=None, sem=None) -> BetaR0Fit | None:
     """Fit the beta -> R0 curve to measured (beta, R0) points; None if fewer than
-    four fall in the fit window or the fit fails."""
+    four fall in the fit window or the fit fails.
+
+    ``sem`` (standard errors of the points) weights the fit by precision. It is
+    used where the points differ greatly in precision: the static arms, whose R0
+    near 2 was also measured from thousands of shortened epidemics per rate
+    (thesis_chapter/r0_precise.py) beside the sweep's 100 epidemics per rate.
+    Without it every point counts equally, as in the fits that planned the sweep.
+
+    ``through=(beta*, R0*)`` instead constrains the curve to pass through a point
+    (two free parameters, a and b; c follows from the constraint).
+    """
     from scipy.optimize import curve_fit
     beta, r0 = np.asarray(beta, dtype=float), np.asarray(r0, dtype=float)
     m = np.isfinite(beta) & np.isfinite(r0) & (r0 >= FIT_R0_MIN) & (r0 < FIT_R0_MAX)
     if m.sum() < 4:
         return None
     b, y = beta[m], r0[m]
+    kw = {}
+    if sem is not None:
+        sd = np.asarray(sem, dtype=float)[m]
+        ok = np.isfinite(sd) & (sd > 0)
+        sd = np.where(ok, sd, np.nanmedian(sd[ok]) if ok.any() else 1.0)
+        kw = {"sigma": sd, "absolute_sigma": True}
     try:
-        p, _ = curve_fit(r0_curve, b, y, p0=[1.0, 1.0 / np.median(b), 0.0],
-                         bounds=([0.0, 0.0, -np.inf], [np.inf, np.inf, np.inf]),
-                         maxfev=100_000)
+        if through is None:
+            p, _ = curve_fit(r0_curve, b, y, p0=[1.0, 1.0 / np.median(b), 0.0],
+                             bounds=([0.0, 0.0, -np.inf], [np.inf, np.inf, np.inf]),
+                             maxfev=100_000, **kw)
+        else:
+            bs, rs = float(through[0]), float(through[1])
+            c_of = lambda a_, b_: (rs - 1.0) - a_ * np.log1p(b_ * bs)       # noqa: E731
+            f = lambda x, a_, b_: r0_curve(x, a_, b_, c_of(a_, b_))         # noqa: E731
+            q, _ = curve_fit(f, b, y, p0=[1.0, 1.0 / np.median(b)],
+                             bounds=([0.0, 0.0], [np.inf, np.inf]), maxfev=100_000, **kw)
+            p = [q[0], q[1], c_of(q[0], q[1])]
     except (RuntimeError, ValueError):
         return None
     rms = float(np.sqrt(np.mean((r0_curve(b, *p) - y) ** 2)))
-    return BetaR0Fit(p, b.min(), b.max(), rms, int(m.sum()))
+    fit = BetaR0Fit(p, b.min(), b.max(), rms, int(m.sum()))
+    fit.through = None if through is None else (float(through[0]), float(through[1]))
+    fit.weighted = sem is not None
+    return fit
+
+
+# ---------------------------------------------------------------------------
+# R0 at a rate from its neighbours, without the curve's form
+# ---------------------------------------------------------------------------
+
+LOCAL_LO, LOCAL_HI = 0.75, 1.3      # the window, as multiples of the reference R0 at the rate
+
+
+def local_r0(beta, r0, sem, ref, at_beta, at_ref, lo=LOCAL_LO, hi=LOCAL_HI, min_pts=5, deg=1):
+    """R0 at ``at_beta`` estimated from the measured points around it: a
+    polynomial in ln(beta) (a straight line by default), fitted by least squares
+    weighted by precision to the points whose reference R0 ``ref`` lies between
+    ``lo`` and ``hi`` times the reference R0 there, ``at_ref``. The reference
+    (the fitted curve) only chooses which points are near; the estimate does not
+    depend on its form. Returns {"R0", "se", "n", "slope", "chi2", "dof"} or None.
+    """
+    beta, r0, sem, ref = (np.asarray(x, dtype=float) for x in (beta, r0, sem, ref))
+    m = (np.isfinite(beta) & np.isfinite(r0) & np.isfinite(sem) & (sem > 0) & np.isfinite(ref)
+         & (ref >= lo * at_ref) & (ref <= hi * at_ref))
+    if m.sum() < max(min_pts, deg + 2) or np.ptp(beta[m]) <= 0:
+        return None
+    x, y, sd = np.log(beta[m] / at_beta), r0[m], sem[m]
+    X = np.vander(x, deg + 1, increasing=True)
+    W = 1.0 / sd ** 2
+    A = X.T @ (X * W[:, None])
+    try:
+        cov = np.linalg.inv(A)
+    except np.linalg.LinAlgError:
+        return None
+    b = cov @ (X.T @ (W * y))
+    res = (y - X @ b) / sd
+    return {"R0": float(b[0]), "se": float(np.sqrt(cov[0, 0])), "n": int(m.sum()), "slope": float(b[1]),
+            "chi2": float(res @ res), "dof": int(m.sum() - deg - 1)}
+
+
+def _pava(y, w):
+    """Weighted isotonic (non-decreasing) regression by pooling adjacent violators."""
+    v, wt, n = list(map(float, y)), list(map(float, w)), [1] * len(y)
+    i = 0
+    while i < len(v) - 1:
+        if v[i] > v[i + 1] + 1e-15:
+            tot = wt[i] + wt[i + 1]
+            v[i] = (v[i] * wt[i] + v[i + 1] * wt[i + 1]) / tot
+            wt[i] = tot; n[i] += n[i + 1]
+            del v[i + 1], wt[i + 1], n[i + 1]
+            i = max(i - 1, 0)
+        else:
+            i += 1
+    return np.repeat(v, n)
+
+
+class LocalR0:
+    """The local estimate of R0 (``local_r0``) at every measured rate of one
+    variant, made non-decreasing in the rate, and interpolated in ln(beta)
+    between rates. This, not the fitted curve, is the R0 a simulated rate is
+    placed at in figures and when an outcome is read at some other R0."""
+
+    def __init__(self, beta, r0, sem, ref_fit: BetaR0Fit):
+        beta, r0, sem = (np.asarray(x, dtype=float) for x in (beta, r0, sem))
+        ok = np.isfinite(beta) & np.isfinite(r0) & np.isfinite(sem) & (sem > 0)
+        beta, r0, sem = beta[ok], r0[ok], sem[ok]
+        ref = ref_fit.r0(beta)
+        at = np.unique(beta[np.isfinite(ref)])
+        rows = []
+        for b in at:
+            e = local_r0(beta, r0, sem, ref, b, float(ref_fit.r0([b])[0]))
+            if e is not None:
+                rows.append((b, e["R0"], e["se"], e["n"]))
+        t = np.array(rows) if rows else np.zeros((0, 4))
+        self.beta, self.raw, self.se, self.n = t[:, 0], t[:, 1], t[:, 2], t[:, 3]
+        self.iso = _pava(self.raw, 1.0 / self.se ** 2) if len(t) else self.raw
+        self.beta_lo = float(self.beta.min()) if len(t) else float("nan")
+        self.beta_hi = float(self.beta.max()) if len(t) else float("nan")
+
+    def r0(self, beta) -> np.ndarray:
+        x = np.atleast_1d(np.asarray(beta, dtype=float))
+        if not len(self.beta):
+            return np.full(x.shape, np.nan)
+        inside = (x >= self.beta_lo * (1 - 1e-9)) & (x <= self.beta_hi * (1 + 1e-9))
+        y = np.interp(np.log(np.clip(x, 1e-300, None)), np.log(self.beta), self.iso)
+        return np.where(inside, y, np.nan)
+
+    def beta_at(self, target: float) -> float:
+        """The lowest rate at which the estimate reaches ``target`` (NaN if it does not)."""
+        if not len(self.beta) or not (self.iso[0] <= target <= self.iso[-1]):
+            return float("nan")
+        x = self.iso + 1e-9 * np.arange(len(self.iso))        # strictly increasing for the inverse
+        return float(np.exp(np.interp(target, x, np.log(self.beta))))
