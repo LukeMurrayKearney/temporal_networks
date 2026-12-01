@@ -55,6 +55,10 @@ from gillespie_seir import (                 # noqa: E402
     temporal_edges_fn, HOUSEHOLD_WEIGHT,
 )
 
+import config as C                           # noqa: E402
+import construction_v2 as V2                 # noqa: E402
+
+# The contact fits do not depend on the construction (config.CONSTRUCTION): both read this file.
 FITS_CACHE = HERE / "outputs" / "fits_cache.pkl"
 _FITS = None  # per-process lazy cache
 
@@ -213,12 +217,21 @@ def build_realisation(model: str, target_icc: float, n_nodes: int,
     params, raw_sampler, rate_sampler = samplers_for(model)
 
     rng = np.random.default_rng(seed)
-    cc.N_NODES = n_nodes
-    pop, nba, hbn, hs, he = cc.build_population(fits["hh_ages"], rng)
-
-    everyday = cc.build_everyday_edges_ud(
-        params[0], nba, hbn, he, rng, raw_sampler=raw_sampler
-    )
+    if C.CONSTRUCTION == "v2":
+        # complete households with calibrated weights; reciprocal few-times-week panels;
+        # every layer's two directions balanced to their mean before pairing
+        pop, nba, hbn, hs, he = V2.build_population(n_nodes, rng)
+        contacts_cls = V2.TemporalContactsV2
+        everyday = V2.build_everyday_edges(
+            params[0], nba, hbn, he, rng, raw_sampler=raw_sampler
+        )
+    else:
+        cc.N_NODES = n_nodes
+        pop, nba, hbn, hs, he = cc.build_population(fits["hh_ages"], rng)
+        contacts_cls = TemporalContacts
+        everyday = cc.build_everyday_edges_ud(
+            params[0], nba, hbn, he, rng, raw_sampler=raw_sampler
+        )
 
     meta = {
         "model": model, "target_icc": target_icc, "n_nodes_requested": n_nodes,
@@ -226,19 +239,23 @@ def build_realisation(model: str, target_icc: float, n_nodes: int,
         "n_household_edges": len(he), "n_everyday_edges": len(everyday),
         "network_seed": seed,
     }
+    if C.CONSTRUCTION != "v1":
+        meta["construction"] = C.CONSTRUCTION
 
     if target_icc <= 0:
         # Fresh nightly redraw: no persistent rate at all.
-        tc = TemporalContacts.build(
+        tc = contacts_cls.build(
             pop=pop, nb_params=params, everyday_edges=everyday, rng=rng,
             raw_sampler=raw_sampler, rate_sampler=None,
         )
         meta.update({"noise_kind": "fresh_daily", "rho": float("nan"),
                      "icc_persistent": 0.0, "icc_target_achievable": 0.0})
+        if C.CONSTRUCTION != "v1":
+            meta["n_ftw_relationships"] = tc.n_ftw_panels
         return Realisation(tc, pop, nba, hbn, hs, he, everyday, meta)
 
     # Persistent rates, then calibrate rho on the *realised* rate distribution.
-    tc = TemporalContacts.build(
+    tc = contacts_cls.build(
         pop=pop, nb_params=params, everyday_edges=everyday, rng=rng,
         raw_sampler=raw_sampler, rate_sampler=rate_sampler,
     )
@@ -251,4 +268,6 @@ def build_realisation(model: str, target_icc: float, n_nodes: int,
         "icc_persistent": float(icc_persist),
         "icc_target_achievable": float(icc_achievable),
     })
+    if C.CONSTRUCTION != "v1":
+        meta["n_ftw_relationships"] = tc.n_ftw_panels
     return Realisation(tc, pop, nba, hbn, hs, he, everyday, meta)

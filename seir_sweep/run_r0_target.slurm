@@ -35,10 +35,14 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export NUMEXPR_NUM_THREADS=1 PYTHONUNBUFFERED=1
 
 mkdir -p "${SLURM_SUBMIT_DIR}/slurm_logs"
-if   [ -f "${SLURM_SUBMIT_DIR}/r0_targets.json" ];            then SWEEP_DIR="${SLURM_SUBMIT_DIR}"
-elif [ -f "${SLURM_SUBMIT_DIR}/seir_sweep/r0_targets.json" ]; then SWEEP_DIR="${SLURM_SUBMIT_DIR}/seir_sweep"
+# the plan of the construction named in the environment (config.py); submit with
+# SEIR_CONSTRUCTION=v2 in the environment for construction v2
+PLAN_JSON=r0_targets.json
+[ "${SEIR_CONSTRUCTION:-v1}" = v1 ] || PLAN_JSON="r0_targets_${SEIR_CONSTRUCTION}.json"
+if   [ -f "${SLURM_SUBMIT_DIR}/${PLAN_JSON}" ];            then SWEEP_DIR="${SLURM_SUBMIT_DIR}"
+elif [ -f "${SLURM_SUBMIT_DIR}/seir_sweep/${PLAN_JSON}" ]; then SWEEP_DIR="${SLURM_SUBMIT_DIR}/seir_sweep"
 else
-    echo "ERROR: cannot find r0_targets.json from SLURM_SUBMIT_DIR=${SLURM_SUBMIT_DIR}" >&2
+    echo "ERROR: cannot find ${PLAN_JSON} from SLURM_SUBMIT_DIR=${SLURM_SUBMIT_DIR}" >&2
     exit 1
 fi
 cd "$SWEEP_DIR" || exit 1

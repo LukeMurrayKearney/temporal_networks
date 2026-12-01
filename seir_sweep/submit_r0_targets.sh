@@ -14,12 +14,17 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 mkdir -p slurm_logs
-[ -f r0_targets.json ] || { echo "r0_targets.json not found: run python r0_targets.py first" >&2; exit 1; }
+# the plan of the construction named in the environment (config.py); jobs inherit it
+PLAN_JSON=r0_targets.json
+[ "${SEIR_CONSTRUCTION:-v1}" = v1 ] || PLAN_JSON="r0_targets_${SEIR_CONSTRUCTION}.json"
+export PLAN_JSON
+[ -f "$PLAN_JSON" ] || { echo "$PLAN_JSON not found: run python r0_targets.py first" >&2; exit 1; }
 
 PLAN=$(python - "${JOBS:-}" <<'PY'
 import json, sys
 want = set(sys.argv[1].split())
-for key, e in json.load(open("r0_targets.json"))["variants"].items():
+import os
+for key, e in json.load(open(os.environ["PLAN_JSON"]))["variants"].items():
     for j in e["jobs"]:
         if want and j["name"] not in want:
             continue

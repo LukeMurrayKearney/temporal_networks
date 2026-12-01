@@ -74,7 +74,11 @@ import config_structure as CS                # noqa: E402
 import builders as MB                        # noqa: E402  (the main sweep's)
 from builders import calibrate_rho           # noqa: E402
 
-FITS_CACHE = CS.OUT_DIR / "fits_cache.pkl"
+import config as C                           # noqa: E402
+import construction_v2 as V2                 # noqa: E402
+
+# The contact fits do not depend on the construction (config.CONSTRUCTION): both read this file.
+FITS_CACHE = HERE / "outputs_structure" / "fits_cache.pkl"
 LOGGMM_CACHE = REPO / "outputs_loggmm" / "networks" / "loggmm_fits.pkl"
 
 TEMPORAL_LAYERS = ["everyday", "few_times_week", "one_time"]
@@ -298,13 +302,24 @@ def _build_static(model: str, n_nodes: int, seed: int, *, households: bool):
     rng = np.random.default_rng(seed)
     cc.N_NODES = n_nodes
 
-    templates = fits["hh_ages"] if households else fits["singleton_hh_ages"]
-    pop, nba, hbn, hs, he = cc.build_population(templates, rng)
+    if households and C.CONSTRUCTION == "v2":
+        # complete households drawn with calibrated weights (construction_v2)
+        pop, nba, hbn, hs, he = V2.build_population(n_nodes, rng)
+    else:
+        templates = fits["hh_ages"] if households else fits["singleton_hh_ages"]
+        pop, nba, hbn, hs, he = cc.build_population(templates, rng)
     params = params_for(model, "summed")
 
-    community = cc.build_static_community_edges(
-        params, nba, hbn, he, rng, raw_sampler=raw_sampler
-    )
+    if C.CONSTRUCTION == "v2":
+        # both directions of each pair of age groups balanced to their mean (construction_v2);
+        # this changes the no-household static arm as well
+        community = V2.build_static_community_edges(
+            params, nba, hbn, he, rng, raw_sampler=raw_sampler
+        )
+    else:
+        community = cc.build_static_community_edges(
+            params, nba, hbn, he, rng, raw_sampler=raw_sampler
+        )
 
     edges = ([(u, v, "household", HOUSEHOLD_WEIGHT) for u, v in he]
              + [(u, v, "community", w) for u, v, w in community])
@@ -316,6 +331,8 @@ def _build_static(model: str, n_nodes: int, seed: int, *, households: bool):
         "noise_kind": "static", "rho": float("nan"),
         "icc_persistent": float("nan"), "icc_target_achievable": float("nan"),
     }
+    if C.CONSTRUCTION != "v1":
+        meta["construction"] = C.CONSTRUCTION
     return Realisation(
         pop, nba, hbn, hs, he, meta,
         static_edges=edges,
@@ -338,9 +355,14 @@ def _build_nohh_temporal(model: str, target_icc: float, n_nodes: int, seed: int)
 
     pop, nba, hbn, hs, he = cc.build_population(fits["singleton_hh_ages"], rng)
 
-    everyday = cc.build_everyday_edges_ud(
-        params[0], nba, hbn, he, rng, raw_sampler=raw_sampler
-    )
+    if C.CONSTRUCTION == "v2":
+        everyday = V2.build_everyday_edges(
+            params[0], nba, hbn, he, rng, raw_sampler=raw_sampler
+        )
+    else:
+        everyday = cc.build_everyday_edges_ud(
+            params[0], nba, hbn, he, rng, raw_sampler=raw_sampler
+        )
 
     meta = {
         "model": model, "target_icc": target_icc, "n_nodes_requested": n_nodes,
@@ -348,19 +370,25 @@ def _build_nohh_temporal(model: str, target_icc: float, n_nodes: int, seed: int)
         "n_household_edges": len(he), "n_everyday_edges": len(everyday),
         "network_seed": seed,
     }
+    # under construction "v2": reciprocal few-times-week panels, one-time layer balanced daily
+    contacts_cls = V2.TemporalContactsV2 if C.CONSTRUCTION == "v2" else TemporalContacts
+    if C.CONSTRUCTION != "v1":
+        meta["construction"] = C.CONSTRUCTION
 
     if target_icc <= 0:
         # Fresh nightly redraw: no persistent rate at all.
-        tc = TemporalContacts.build(
+        tc = contacts_cls.build(
             pop=pop, nb_params=params, everyday_edges=everyday, rng=rng,
             raw_sampler=raw_sampler, rate_sampler=None,
         )
         meta.update({"noise_kind": "fresh_daily", "rho": float("nan"),
                      "icc_persistent": 0.0, "icc_target_achievable": 0.0})
+        if C.CONSTRUCTION != "v1":
+            meta["n_ftw_relationships"] = tc.n_ftw_panels
         return Realisation(pop, nba, hbn, hs, he, meta, tc=tc)
 
     # Persistent rates, then calibrate rho on the *realised* rate distribution.
-    tc = TemporalContacts.build(
+    tc = contacts_cls.build(
         pop=pop, nb_params=params, everyday_edges=everyday, rng=rng,
         raw_sampler=raw_sampler, rate_sampler=rate_sampler,
     )
@@ -373,6 +401,8 @@ def _build_nohh_temporal(model: str, target_icc: float, n_nodes: int, seed: int)
         "icc_persistent": float(icc_persist),
         "icc_target_achievable": float(icc_achievable),
     })
+    if C.CONSTRUCTION != "v1":
+        meta["n_ftw_relationships"] = tc.n_ftw_panels
     return Realisation(pop, nba, hbn, hs, he, meta, tc=tc)
 
 

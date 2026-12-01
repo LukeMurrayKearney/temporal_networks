@@ -11,8 +11,10 @@ the curve. This script places 100 runs (every network realisation x 10 epidemics
 with transmission logs and daily series) at the fitted beta itself, per variant.
 
 On the cluster, from seir_sweep/, once the generation counts are complete
-(backfill_generations_logs.slurm and GENERATIONS=1 bash submit_dense.sh):
+(backfill_generations_logs.slurm and GENERATIONS=1 bash submit_dense.sh), in
+the sweep's Python environment (the login node's own python is too old):
 
+    module purge; module restore p1; source ~/p1/bin/activate
     python r0_targets.py                 # fit, write r0_targets.json, print the plan
     DRY_RUN=1 bash submit_r0_targets.sh  # the sbatch lines
     bash submit_r0_targets.sh            # one job per variant (16), ~120 CPU-h
@@ -37,6 +39,7 @@ import argparse
 import json
 import math
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -50,7 +53,9 @@ import config_structure as CS
 import generations as G
 
 HERE = Path(__file__).resolve().parent
-PLAN_FILE = HERE / "r0_targets.json"
+# one plan per construction (config.CONSTRUCTION), so that v2 never replaces the plan of v1
+PLAN_FILE = HERE / ("r0_targets.json" if C.CONSTRUCTION == "v1"
+                    else f"r0_targets_{C.CONSTRUCTION}.json")
 SIZE = 100_000
 HOURS = {"temporal": 10, "static": 3}       # per job; runs at R0 ~ 2 take <= ~1.5 h
 
@@ -222,7 +227,10 @@ def fetch(force: bool, check_only: bool) -> None:
     want = expected(plan_)
     tags = sorted({G.btag(j["beta"]) for e in plan_["variants"].values() for j in e["jobs"]})
     pattern = "__beta(" + "|".join(tags) + r")\.done$"
-    out = subprocess.run(FD.SSH + [FD.REMOTE, "bash", "-l", "-s", "--", FD.RPATH, pattern],
+    # ssh hands its arguments to the remote shell as one command line, so the
+    # pattern's ( | ) must be quoted for that shell
+    out = subprocess.run(FD.SSH + [FD.REMOTE, "bash", "-l", "-s", "--", FD.RPATH,
+                                   shlex.quote(pattern)],
                          input=REMOTE_SCRIPT, capture_output=True, text=True)
     if out.returncode != 0 or "##END" not in out.stdout:
         sys.exit(f"could not read the cluster's state over ssh:\n{out.stderr.strip()}")
@@ -257,7 +265,7 @@ def fetch(force: bool, check_only: bool) -> None:
 
     inc = [f"--include=*__beta{t}[._]*" for t in tags]
     failed = 0
-    for d in ("outputs", "outputs_structure"):
+    for d in (C.OUT_DIR.name, CS.OUT_DIR.name):
         for sub in ("shards", "_done", "daily_series", "transmission_logs"):
             (HERE / d / sub).mkdir(parents=True, exist_ok=True)
             print(f"\n== {d}/{sub}")

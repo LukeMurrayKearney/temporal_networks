@@ -3,6 +3,8 @@
 #
 #   ./fetch_results.sh summary          # the two CSVs + manifest   (~30 MB)
 #   ./fetch_results.sh shards           # + per-(cell,beta) shards + done markers
+#   ./fetch_results.sh gen              # ONLY gen_counts/ side files (generations.py);
+#                                       # leaves the summary tables here untouched
 #   ./fetch_results.sh series           # + daily_series/*.csv.gz   (~100 MB)
 #   ./fetch_results.sh logs             # + transmission_logs/*.csv.gz  (TENS OF GB)
 #   ./fetch_results.sh all              # everything
@@ -111,11 +113,20 @@ preflight() {
     printf '   remote OK: %s:%s\n' "$REMOTE" "$RPATH"
 }
 
+# Which results: construction v1 (outputs, outputs_structure) unless
+# SEIR_CONSTRUCTION=v2, whose results are in outputs_v2 and outputs_structure_v2
+# (see config.py).
+case "${SEIR_CONSTRUCTION:-v1}" in
+    v1) OUT_MAIN=outputs;    OUT_STRUCT=outputs_structure ;;
+    v2) OUT_MAIN=outputs_v2; OUT_STRUCT=outputs_structure_v2 ;;
+    *)  echo "SEIR_CONSTRUCTION must be v1 or v2" >&2; exit 1 ;;
+esac
+
 # $1 = subdir under outputs*/ (empty for the summary pass), $2.. = rsync args
 pull() {
     local sub="$1"; shift
     local d
-    for d in outputs outputs_structure; do
+    for d in "$OUT_MAIN" "$OUT_STRUCT"; do
         local rel="$d${sub:+/$sub}"
         if ! remote_has "$rel"; then
             SKIPPED+=("$rel")                       # not produced on the cluster yet
@@ -160,14 +171,15 @@ disk_guard() {
 }
 
 case "$WHAT" in
-    summary|shards|series|logs|all) ;;
-    *) echo "usage: $0 {summary|shards|series|logs|all} [rsync flags]" >&2; exit 2 ;;
+    summary|shards|gen|series|logs|all) ;;
+    *) echo "usage: $0 {summary|shards|gen|series|logs|all} [rsync flags]" >&2; exit 2 ;;
 esac
 
 preflight
 
 case "$WHAT" in
     summary) fetch_summary ;;
+    gen)     fetch_dir gen_counts ;;
     shards)  fetch_summary; fetch_dir shards; fetch_dir _done; fetch_dir gen_counts ;;
     series)  fetch_summary; fetch_dir shards; fetch_dir _done; fetch_dir gen_counts
              fetch_dir daily_series ;;
@@ -194,9 +206,9 @@ fi
 
 say "done"
 du -sh "$LOCAL"/outputs*/ 2>/dev/null
-printf '   local done-markers: outputs=%s  outputs_structure=%s  (2100 = structure sweep complete)\n' \
-    "$(ls "$LOCAL/outputs/_done" 2>/dev/null | wc -l)" \
-    "$(ls "$LOCAL/outputs_structure/_done" 2>/dev/null | wc -l)"
+printf '   local done-markers: %s=%s  %s=%s\n' \
+    "$OUT_MAIN" "$(ls "$LOCAL/$OUT_MAIN/_done" 2>/dev/null | wc -l)" \
+    "$OUT_STRUCT" "$(ls "$LOCAL/$OUT_STRUCT/_done" 2>/dev/null | wc -l)"
 
 # ---------------------------------------------------------------------------
 # Watching a job finish without babysitting it

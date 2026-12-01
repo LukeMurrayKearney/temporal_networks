@@ -25,11 +25,26 @@ where
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-OUT_DIR = HERE / "outputs"
+
+# Which construction of the household and few-times-week layers the sweeps build.
+#   "v1"  the original one (household compositions without the participant; a few-times-week
+#         stub meets one panel member with probability p). Its results are in outputs/ and
+#         outputs_structure/.
+#   "v2"  ../construction_v2.py (complete households drawn with calibrated weights; reciprocal
+#         few-times-week panels; in every layer the two directions of contact between two age
+#         groups are balanced to their mean before pairing). All four architectures differ from
+#         "v1". Its results go to outputs_v2/ and outputs_structure_v2/.
+# It is chosen by the environment variable SEIR_CONSTRUCTION, so that one checkout serves both:
+# the analysis of the existing results, and any replay from their recorded seeds, need "v1".
+CONSTRUCTION = os.environ.get("SEIR_CONSTRUCTION", "v1")
+if CONSTRUCTION not in ("v1", "v2"):
+    raise ValueError(f"SEIR_CONSTRUCTION must be 'v1' or 'v2', not {CONSTRUCTION!r}")
+OUT_DIR = HERE / ("outputs" if CONSTRUCTION == "v1" else f"outputs_{CONSTRUCTION}")
 
 # ---------------------------------------------------------------------------
 # Epidemiology held fixed across the whole sweep

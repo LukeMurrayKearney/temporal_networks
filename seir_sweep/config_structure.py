@@ -60,7 +60,8 @@ import config as C
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
-OUT_DIR = HERE / "outputs_structure"
+OUT_DIR = HERE / ("outputs_structure" if C.CONSTRUCTION == "v1"
+                  else f"outputs_structure_{C.CONSTRUCTION}")   # see config.CONSTRUCTION
 
 # ---------------------------------------------------------------------------
 # Everything epidemiological is inherited from the main sweep, unchanged, so

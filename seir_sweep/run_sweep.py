@@ -488,6 +488,7 @@ def main() -> None:
         "rep_budget": {str(k): v for k, v in C.REP_BUDGET.items()},
         "sigma": C.SIGMA, "gamma": C.GAMMA, "n_seed_infected": C.N_SEED_INFECTED,
         "takeoff_fraction": C.TAKEOFF_FRACTION, "rng_seed": C.RNG_SEED,
+        "construction": C.CONSTRUCTION,
         "max_days": args.max_days, "workers": args.workers,
         "n_tasks": len(tasks),
     }

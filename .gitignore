@@ -72,6 +72,16 @@
 # of stored output. Rebuild it from the sweep outputs instead.
 
 # --- fitted parameters: makes the repo self-contained (see note above) ------
+!construction_v2.py
+!seir_sweep/households_v2.json
+!seir_sweep/dense_betas_v2.py
+!seir_sweep/dense_betas_v2.json
+!seir_sweep/dense_betas_v2_calibration.csv
+!seir_sweep/v2_plan.py
+!seir_sweep/run_v2.slurm
+!seir_sweep/submit_v2.sh
+!seir_sweep/status_v2.sh
+!seir_sweep/README_v2.md
 !seir_sweep/outputs/fits_cache.pkl
 !seir_sweep/outputs_structure/fits_cache.pkl
 
