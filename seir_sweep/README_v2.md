@@ -31,6 +31,7 @@ deleted**.
 | `dense_betas_v2_calibration.csv`, `dense_betas_v2.json` | its measurements and the rates chosen |
 | `v2_plan.py` | the rates and the jobs, read by the three scripts below |
 | `run_v2.slurm`, `submit_v2.sh`, `status_v2.sh` | one job; submit all jobs; progress |
+| `verify_v2.py` | checks a copy of the results against the plan, file by file |
 
 ## Running it on the cluster
 
@@ -61,21 +62,57 @@ SEIR_CONSTRUCTION=v2 python run_sweep.py --collect
 SEIR_CONSTRUCTION=v2 python run_structure_sweep.py --collect
 ```
 
-and, on the machine with the analysis, from `seir_sweep/`:
+and, in the same shell, the second round (16 jobs of 10 CPUs, an hour or two): the epidemics
+at each variant's R0 = 2 rate, with transmission logs. The rate is read off a curve fitted to the
+R0 measured in the finished sweep, which is why this round cannot start earlier.
 
 ```bash
-SEIR_CONSTRUCTION=v2 REMOTE=you@login.cluster ./fetch_results.sh summary
-SEIR_CONSTRUCTION=v2 REMOTE=you@login.cluster ./fetch_results.sh shards
-SEIR_CONSTRUCTION=v2 REMOTE=you@login.cluster ./fetch_results.sh series
-SEIR_CONSTRUCTION=v2 REMOTE=you@login.cluster ./fetch_results.sh logs      # about 20 GB
+export SEIR_CONSTRUCTION=v2          # the three commands below read it
+python r0_targets.py                 # fits; writes r0_targets_v2.json; prints the 16 rates (about 3 minutes)
+DRY_RUN=1 bash submit_r0_targets.sh  # the 16 sbatch lines, nothing submitted
+bash submit_r0_targets.sh
+```
+
+Without `SEIR_CONSTRUCTION=v2` these three act on construction v1, whose jobs are all finished
+(nothing is harmed, and nothing new is run).
+
+## Copying the results to the machine with the analysis
+
+From `seir_sweep/` there (the transfers skip what is already here, so each can be repeated, and
+run before the jobs have finished):
+
+```bash
+SEIR_CONSTRUCTION=v2 REMOTE=you@login.cluster ./fetch_results.sh series   # about 1 GB
+python3 v2_plan.py status            # the same table as on the cluster, from the markers copied
+python3 verify_v2.py --series        # every unit of the plan, file by file (a few minutes)
+```
+
+`series` brings the summary tables, the per-unit result files, the markers and the daily series.
+`verify_v2.py` reads every file against the plan and lists any that is missing, cut short or
+inconsistent: a file copied while a job was still writing it stays cut short, because the
+transfers never look twice at a file that exists. Delete what it lists and fetch again.
+
+The transmission logs are about 20 GB (the 21 grid rates of the two temporal architectures).
+The analysis reads the logs of the measured persistence level only (ICC 0.365), about a third
+of them:
+
+```bash
+SEIR_CONSTRUCTION=v2 REMOTE=you@login.cluster ./fetch_results.sh logs --include='*icc0365*' --exclude='*'
+python3 verify_v2.py --logs --only icc0365
+```
+
+(the script asks before it starts if under 40 GB is free; answer `y`). When the second round has
+finished, its epidemics, logs included, come down with
+
+```bash
+SEIR_CONSTRUCTION=v2 python3 r0_targets.py --fetch
 ```
 
 ## What follows the sweep
 
-The epidemics at each variant's R0 = 2 rate, with transmission logs (`r0_targets.py`), need the
-R0 measured in the finished sweep, so they are a second, small round of jobs (an hour or two).
-The static architectures' R0 = 2 rates are located with shortened epidemics on one machine
-(`thesis_chapter/r0_precise.py`), and the rewired and household-weight controls are run there.
+The static architectures' R0 = 2 rates are then located more precisely with shortened epidemics
+on one machine (`r0_precise.py` in the thesis chapter's analysis folder), and the rewired and
+household-weight controls are run there.
 
 ## The old results on the cluster
 

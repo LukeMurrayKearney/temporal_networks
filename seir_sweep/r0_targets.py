@@ -197,9 +197,11 @@ cd "$1" || { echo "##NODIR"; exit 0; }
 echo "##QUEUE"
 squeue -u "$USER" -h -o "%i|%j|%T|%M|%l" 2>/dev/null | grep '|r0t_' || true
 echo "##DONE"
-ls outputs/_done outputs_structure/_done 2>/dev/null | grep -E "$2" || true
+ls "$3/_done" "$4/_done" 2>/dev/null | grep -E "$2" || true
 echo "##END"
 '''
+# $3 and $4 are the two results folders of the construction in use (config.py), so that the
+# check under construction v2 looks in outputs_v2/ and outputs_structure_v2/
 
 
 def expected(plan_: dict) -> dict:
@@ -230,7 +232,7 @@ def fetch(force: bool, check_only: bool) -> None:
     # ssh hands its arguments to the remote shell as one command line, so the
     # pattern's ( | ) must be quoted for that shell
     out = subprocess.run(FD.SSH + [FD.REMOTE, "bash", "-l", "-s", "--", FD.RPATH,
-                                   shlex.quote(pattern)],
+                                   shlex.quote(pattern), C.OUT_DIR.name, CS.OUT_DIR.name],
                          input=REMOTE_SCRIPT, capture_output=True, text=True)
     if out.returncode != 0 or "##END" not in out.stdout:
         sys.exit(f"could not read the cluster's state over ssh:\n{out.stderr.strip()}")

@@ -81,6 +81,7 @@
 !seir_sweep/run_v2.slurm
 !seir_sweep/submit_v2.sh
 !seir_sweep/status_v2.sh
+!seir_sweep/verify_v2.py
 !seir_sweep/README_v2.md
 !seir_sweep/outputs/fits_cache.pkl
 !seir_sweep/outputs_structure/fits_cache.pkl
