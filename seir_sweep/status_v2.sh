@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 PY=$(command -v python3 || command -v python) || { echo "no python on this node" >&2; exit 1; }
-SEIR_CONSTRUCTION=v2 "$PY" v2_plan.py status
+"$PY" v2_plan.py status
 if command -v squeue >/dev/null 2>&1; then
     echo
     echo "jobs in the queue:"

@@ -282,6 +282,9 @@ def main() -> None:
     plan = {
         "construction": C.CONSTRUCTION, "r0_window": [R0_LO, R0_HI], "density": DENSITY,
         "grid": list(C.BETAS), "size": 100_000, "sim_reps": 10,
+        # for v2_plan.py, which imports nothing of the sweep
+        "models": list(C.MODELS), "iccs": list(C.ICC_TARGETS),
+        "out_main": C.OUT_DIR.name, "out_structure": CS.OUT_DIR.name,
         "calibration": {"n": CAL_N, "networks": CAL_NETS, "days": CAL_DAYS,
                         "runs_and_index_cases": {f"{b:g}": list(schedule(b)) for b in cal_betas()},
                         "min_gen1": CAL_MIN_GEN1, "file": CAL_FILE.name},

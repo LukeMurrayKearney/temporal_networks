@@ -12,7 +12,7 @@
 #
 # 36 temporal jobs of 10 CPUs (2 arms x 2 contact models x 3 persistence levels
 # x 3 chunks of rates) and one job of 20 CPUs for each static arm: 400 CPUs if
-# everything starts at once, about 5,600 CPU-hours in all. The longest jobs are
+# everything starts at once, about 6,000 CPU-hours in all. The longest jobs are
 # expected to take 17 to 20 hours (they ask for 30).
 #
 # Nothing of construction v1 is touched: results go to outputs_v2/ and
@@ -39,7 +39,7 @@ for f in ../construction_v2.py households_v2.json dense_betas_v2.json run_v2.slu
 done
 
 # shellcheck disable=SC2086  # ARMS is intentionally word-split
-PLAN=$(SEIR_CONSTRUCTION=v2 "$PY" v2_plan.py jobs --chunks "${CHUNKS:-3}" ${ARMS:+--arms $ARMS})
+PLAN=$("$PY" v2_plan.py jobs --chunks "${CHUNKS:-3}" ${ARMS:+--arms $ARMS})
 
 # A job that is already queued or running is not submitted twice (two copies would
 # run the same epidemics), and one whose work is all finished is not submitted at

@@ -44,7 +44,7 @@ bash status_v2.sh               # progress, as often as you like
 ```
 
 38 jobs: 36 of 10 CPUs for the two temporal architectures (2 contact models x 3 persistence
-levels x 3 chunks of rates each) and one of 20 CPUs for each static architecture. About 5,600
+levels x 3 chunks of rates each) and one of 20 CPUs for each static architecture. About 6,000
 CPU-hours; the longest jobs should take 17 to 20 hours (they ask for 30).
 `CHUNKS=4 bash submit_v2.sh` makes 50 shorter jobs. A job that runs out of time is resumed by running `bash submit_v2.sh` again: it
 submits only the jobs that still have work and are not already in the queue, and a job skips

@@ -1,13 +1,18 @@
 """Rates, jobs and progress of the sweep under construction v2.
 
-Read by run_v2.slurm, submit_v2.sh and status_v2.sh, so that the three cannot disagree.  Uses
-the standard library only, so it runs with whatever python a login node has.
+Read by run_v2.slurm, submit_v2.sh and status_v2.sh, so that the three cannot disagree.
 
-    python3 v2_plan.py jobs [--chunks K] [--arms ARM ...]   one line per cluster job: name, arm,
-                                                            model, icc, chunk, chunks, CPUs, hours,
-                                                            units finished, units in all
-    python3 v2_plan.py betas ARM CHUNK NCHUNKS grid|dense|all
-    python3 v2_plan.py status                               done markers against the plan
+    python v2_plan.py jobs [--chunks K] [--arms ARM ...]   one line per cluster job: name, arm,
+                                                           model, icc, chunk, chunks, CPUs, hours,
+                                                           units finished, units in all
+    python v2_plan.py betas ARM CHUNK NCHUNKS grid|dense|all
+    python v2_plan.py status                               done markers against the plan
+
+It uses the standard library only, imports nothing of the sweep, and is written to run under any
+Python from 2.7 on, because submit_v2.sh and status_v2.sh are run on a login node whose own
+python may be old.  Everything it needs (the grid rates, the dense rates, the contact models,
+the persistence levels, the output folders) is in dense_betas_v2.json, which dense_betas_v2.py
+writes from config.py.
 
 The sweep
 ---------
@@ -15,7 +20,7 @@ Every architecture is run at n = 100,000 on ten networks per contact model (and,
 arm, per persistence level), ten epidemics per network and rate, at
 
 * the 21 grid rates of config.BETAS, shared by all architectures, and
-* the architecture's dense rates of dense_betas_v2.json (dense_betas_v2.py).
+* the architecture's dense rates (dense_betas_v2.py).
 
 Jobs
 ----
@@ -29,25 +34,18 @@ Jobs
 
 With the default of three chunks that is 2 x 6 x 3 + 2 = 38 jobs.
 """
-
-from __future__ import annotations
+from __future__ import print_function
 
 import argparse
 import glob
 import json
 import math
-import sys
-from pathlib import Path
+import os
 
-HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
-
-import config as C                    # noqa: E402  (standard library only)
-
-PLAN_FILE = HERE / "dense_betas_v2.json"
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLAN_FILE = os.path.join(HERE, "dense_betas_v2.json")
 ARMS = ["hh_temporal", "nohh_temporal", "hh_static", "nohh_static"]
-SIZE = 100_000
+SIZE = 100000
 NET_REPS = 10
 
 # Time limit of a whole variant on 10 CPUs; a job is given its share.  From the recorded run
@@ -59,29 +57,38 @@ VARIANT_HOURS = {"hh_temporal": 90.0, "nohh_temporal": 75.0}
 STATIC_HOURS = 12
 MAX_HOURS = 48
 
+_PLAN = None
 
-def btag(b: float) -> int:
+
+def plan():
+    global _PLAN
+    if _PLAN is None:
+        if not os.path.exists(PLAN_FILE):
+            raise SystemExit("dense_betas_v2.json not found: run dense_betas_v2.py first")
+        with open(PLAN_FILE) as f:
+            _PLAN = json.load(f)
+        if _PLAN.get("construction") != "v2":
+            raise SystemExit("dense_betas_v2.json is not a plan for construction v2")
+    return _PLAN
+
+
+def btag(b):
+    """The integer the runners key a rate by (done markers, seeds, file names)."""
     return int(round(b * 1e6))
 
 
-def plan() -> dict:
-    if not PLAN_FILE.exists():
-        raise SystemExit(f"{PLAN_FILE.name} not found: run dense_betas_v2.py first")
-    return json.loads(PLAN_FILE.read_text())
-
-
-def all_betas(arm: str) -> list[float]:
-    dense = plan()["arms"][arm]["betas"]
+def all_betas(arm):
+    p = plan()
     seen, out = set(), []
-    for b in sorted(list(C.BETAS) + list(dense)):
+    for b in sorted(list(p["grid"]) + list(p["arms"][arm]["betas"])):
         if btag(b) not in seen:
             seen.add(btag(b))
             out.append(float(b))
     return out
 
 
-def chunk_betas(arm: str, i: int, k: int, which: str) -> list[float]:
-    grid = {btag(b) for b in C.BETAS}
+def chunk_betas(arm, i, k, which):
+    grid = set(btag(b) for b in plan()["grid"])
     betas = all_betas(arm)[i::k]
     if which == "grid":
         return [b for b in betas if btag(b) in grid]
@@ -90,89 +97,89 @@ def chunk_betas(arm: str, i: int, k: int, which: str) -> list[float]:
     return betas
 
 
-def cell_stems(arm: str, model: str | None, icc: float | None) -> list[str]:
-    """The done-marker stems (cell ids) of the networks a job runs."""
-    models = C.MODELS if model in (None, "-", "") else [model]
+def icc_tag(icc):
+    return "na" if icc is None else "%04d" % int(round(icc * 1000))
+
+
+def cell_stems(arm, model, icc):
+    """The cell ids (done-marker stems) of the networks a job runs."""
+    models = plan()["models"] if model in (None, "-", "") else [model]
     stems = []
     for m in models:
-        if arm == "hh_temporal":
-            stems += [f"{m}__icc{int(round(icc * 1000)):04d}__n{SIZE}__net{r}" for r in range(NET_REPS)]
-        else:
-            tag = "na" if icc is None else f"{int(round(icc * 1000)):04d}"
-            stems += [f"{arm}__{m}__icc{tag}__n{SIZE}__net{r}" for r in range(NET_REPS)]
+        for r in range(NET_REPS):
+            if arm == "hh_temporal":
+                stems.append("%s__icc%s__n%d__net%d" % (m, icc_tag(icc), SIZE, r))
+            else:
+                stems.append("%s__%s__icc%s__n%d__net%d" % (arm, m, icc_tag(icc), SIZE, r))
     return stems
 
 
-def job_progress(job: dict) -> tuple[int, int]:
+def out_dir(arm):
+    p = plan()
+    return os.path.join(HERE, p["out_main"] if arm == "hh_temporal" else p["out_structure"])
+
+
+def job_progress(job):
     """(finished, total) units of a job; a unit is one network at one rate."""
-    import config_structure as CS
-    out_dir = C.OUT_DIR if job["arm"] == "hh_temporal" else CS.OUT_DIR
     icc = None if job["icc"] == "-" else float(job["icc"])
     stems = cell_stems(job["arm"], job["model"], icc)
     betas = chunk_betas(job["arm"], job["chunk"], job["nchunks"], "all")
-    done = sum((out_dir / "_done" / f"{s}__beta{btag(b):08d}.done").exists()
+    done_dir = os.path.join(out_dir(job["arm"]), "_done")
+    done = sum(os.path.exists(os.path.join(done_dir, "%s__beta%08d.done" % (s, btag(b))))
                for s in stems for b in betas)
     return done, len(stems) * len(betas)
 
 
-def jobs(chunks: int, arms: list[str]) -> list[dict]:
+def jobs(chunks, arms):
+    p = plan()
     out = []
     for arm in arms:
         if arm.endswith("temporal"):
-            hours = min(MAX_HOURS, math.ceil(VARIANT_HOURS[arm] / chunks))
-            for model in C.MODELS:
-                for icc in C.ICC_TARGETS:
+            hours = int(min(MAX_HOURS, math.ceil(VARIANT_HOURS[arm] / float(chunks))))
+            for model in p["models"]:
+                for icc in p["iccs"]:
                     for c in range(chunks):
-                        out.append({"name": f"v2_{arm}_{model}_icc{icc:g}_c{c}", "arm": arm,
-                                    "model": model, "icc": repr(icc), "chunk": c,
-                                    "nchunks": chunks, "cpus": NET_REPS, "hours": hours})
+                        out.append({"name": "v2_%s_%s_icc%g_c%d" % (arm, model, icc, c),
+                                    "arm": arm, "model": model, "icc": repr(float(icc)),
+                                    "chunk": c, "nchunks": chunks, "cpus": NET_REPS,
+                                    "hours": hours})
         else:
-            out.append({"name": f"v2_{arm}", "arm": arm, "model": "-", "icc": "-", "chunk": 0,
-                        "nchunks": 1, "cpus": NET_REPS * len(C.MODELS), "hours": STATIC_HOURS})
+            out.append({"name": "v2_%s" % arm, "arm": arm, "model": "-", "icc": "-", "chunk": 0,
+                        "nchunks": 1, "cpus": NET_REPS * len(p["models"]),
+                        "hours": STATIC_HOURS})
     return out
 
 
-def status() -> None:
-    import config_structure as CS
+def status():
+    p = plan()
     total_done = total_want = 0
     for arm in ARMS:
         n_betas = len(all_betas(arm))
-        out_dir = C.OUT_DIR if arm == "hh_temporal" else CS.OUT_DIR
-        for model in C.MODELS:
-            iccs = C.ICC_TARGETS if arm.endswith("temporal") else [None]
+        iccs = p["iccs"] if arm.endswith("temporal") else [None]
+        for model in p["models"]:
             for icc in iccs:
-                if arm == "hh_temporal":
-                    stem = f"{model}__icc{int(round(icc * 1000)):04d}__n{SIZE}__net"
-                else:
-                    tag = "na" if icc is None else f"{int(round(icc * 1000)):04d}"
-                    stem = f"{arm}__{model}__icc{tag}__n{SIZE}__net"
-                done = len(glob.glob(str(out_dir / "_done" / f"{stem}*__beta*.done")))
+                stem = cell_stems(arm, model, icc)[0][:-1]          # "...__net"
+                done = len(glob.glob(os.path.join(out_dir(arm), "_done", stem + "*__beta*.done")))
                 want = NET_REPS * n_betas
                 total_done += done
                 total_want += want
-                label = f"{arm} {model}" + ("" if icc is None else f" icc {icc:g}")
-                print(f"{label:38s} {done:5d} of {want:5d}  ({100 * done / want:5.1f}%)")
-    print(f"{'all':38s} {total_done:5d} of {total_want:5d}  ({100 * total_done / total_want:5.1f}%)"
-          f"   [each is one network at one rate: ten epidemics]")
-    if C.CONSTRUCTION != "v2":
-        print("NOTE: SEIR_CONSTRUCTION is not v2, so the folders counted are those of construction v1.")
+                label = "%s %s" % (arm, model) + ("" if icc is None else " icc %g" % icc)
+                print("%-38s %5d of %5d  (%5.1f%%)" % (label, done, want, 100.0 * done / want))
+    print("%-38s %5d of %5d  (%5.1f%%)   [a unit is one network at one rate: ten epidemics]"
+          % ("all", total_done, total_want, 100.0 * total_done / total_want))
 
 
-def main() -> None:
+def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    j = sub.add_parser("jobs")
-    j.add_argument("--chunks", type=int, default=3)
-    j.add_argument("--arms", nargs="+", default=ARMS, choices=ARMS)
-    b = sub.add_parser("betas")
-    b.add_argument("arm", choices=ARMS)
-    b.add_argument("chunk", type=int)
-    b.add_argument("nchunks", type=int)
-    b.add_argument("which", choices=["grid", "dense", "all"])
-    sub.add_parser("status")
+    ap.add_argument("cmd", choices=["jobs", "betas", "status"])
+    ap.add_argument("rest", nargs="*")
+    ap.add_argument("--chunks", type=int, default=3)
+    ap.add_argument("--arms", nargs="+", default=ARMS, choices=ARMS)
     args = ap.parse_args()
 
     if args.cmd == "jobs":
+        if args.rest:
+            raise SystemExit("jobs takes --chunks and --arms only")
         if args.chunks < 2:
             raise SystemExit("at least two chunks: a whole hh_temporal variant does not fit in 48 h")
         for job in jobs(args.chunks, args.arms):
@@ -180,7 +187,10 @@ def main() -> None:
             print(job["name"], job["arm"], job["model"], job["icc"], job["chunk"], job["nchunks"],
                   job["cpus"], job["hours"], done, total)
     elif args.cmd == "betas":
-        print(" ".join(repr(x) for x in chunk_betas(args.arm, args.chunk, args.nchunks, args.which)))
+        if len(args.rest) != 4 or args.rest[0] not in ARMS or args.rest[3] not in ("grid", "dense", "all"):
+            raise SystemExit("usage: v2_plan.py betas ARM CHUNK NCHUNKS grid|dense|all")
+        arm, i, k, which = args.rest[0], int(args.rest[1]), int(args.rest[2]), args.rest[3]
+        print(" ".join(repr(x) for x in chunk_betas(arm, i, k, which)))
     else:
         status()
 
